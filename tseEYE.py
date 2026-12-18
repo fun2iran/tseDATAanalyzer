@@ -34,6 +34,10 @@ def _normalize_digits(series):
 
 
 def parse_time_column(series):
+    # اگر ستون از قبل datetime باشد، مستقیماً مسیر datetime را طی می‌کند
+    if pd.api.types.is_datetime64_any_dtype(series):
+        return pd.to_datetime(series, errors="coerce"), "datetime"
+
     s_str = _normalize_digits(series)
     num = pd.to_numeric(s_str, errors="coerce")
     if num.notna().mean() >= 0.7:
@@ -89,13 +93,17 @@ def _format_yyyymmdd(vals):
 
 
 def _datetime_to_int64_safe(parsed):
-    if hasattr(parsed, "view"):
-        try:
-            arr = parsed.view("int64").to_numpy(copy=True)
-            arr = np.where(np.isfinite(arr), arr, 0)
+    try:
+        arr = None
+        if hasattr(parsed, "asi8"):
+            arr = np.asarray(parsed.asi8, dtype=np.float64)
+        elif hasattr(parsed, "view"):
+            arr = pd.Series(parsed.view("int64").to_numpy(copy=True), dtype=np.float64)
+        if arr is not None:
+            arr = np.where(np.isfinite(arr), arr, 0).astype(np.int64)
             return arr
-        except Exception:
-            pass
+    except Exception:
+        pass
     try:
         return parsed.map(lambda x: int(x.value) if pd.notna(x) else 0).to_numpy(dtype=np.int64)
     except Exception:
@@ -1624,11 +1632,14 @@ class VisualTrendAnalyzer:
         # بافت کلان (هفتگی) برای خلاصه
         weekly_trend_text = ""
         try:
-            df_w = data.set_index(pd.to_datetime(pd.Series(t_labels), errors="coerce")).resample("W").agg(
-                {"_close": "last"}) if time_info.get("method") == "datetime" else None
-            if df_w is not None and len(df_w.dropna()) >= 8:
-                wc = df_w["_close"].dropna().to_numpy()
-                weekly_trend_text = "صعودی" if wc[-1] > wc[0] else "نزولی"
+            if time_info.get("method") == "datetime":
+                idx_dt = pd.to_datetime(pd.Series(t_labels), errors="coerce")
+                ser = pd.Series(data["_close"].to_numpy(dtype=float), index=idx_dt).dropna()
+                if len(ser) >= 8:
+                    df_w = ser.resample("W").last().dropna()
+                    if len(df_w) >= 8:
+                        wc = df_w.to_numpy()
+                        weekly_trend_text = "صعودی" if wc[-1] > wc[0] else "نزولی"
         except Exception:
             pass
 
